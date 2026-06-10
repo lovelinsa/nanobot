@@ -796,6 +796,7 @@ def gateway(
 
 # ============================================================================
 # Agent Commands
+# 
 # ============================================================================
 
 
@@ -913,6 +914,7 @@ def agent(
             signal.signal(signal.SIGPIPE, signal.SIG_IGN)
 
         async def run_interactive():
+            # 主循环
             bus_task = asyncio.create_task(agent_loop.run())
             turn_done = asyncio.Event()
             turn_done.set()
@@ -951,7 +953,9 @@ def agent(
 
                         if not turn_done.is_set():
                             if msg.content:
+#                               # 存agent返回信息
                                 turn_response.append((msg.content, dict(msg.metadata or {})))
+                            # 锁打开
                             turn_done.set()
                         elif msg.content:
                             await _print_interactive_response(
@@ -964,7 +968,7 @@ def agent(
                         continue
                     except asyncio.CancelledError:
                         break
-
+            # 获取生产数据
             outbound_task = asyncio.create_task(_consume_outbound())
 
             try:
@@ -980,11 +984,11 @@ def agent(
                             _restore_terminal()
                             console.print("\nGoodbye!")
                             break
-
+                        # 清锁
                         turn_done.clear()
                         turn_response.clear()
                         renderer = StreamRenderer(render_markdown=markdown)
-
+                        # 用户消息发送到队列里面
                         await bus.publish_inbound(InboundMessage(
                             channel=cli_channel,
                             sender_id="user",
@@ -992,7 +996,7 @@ def agent(
                             content=user_input,
                             metadata={"_wants_stream": True},
                         ))
-
+                        # 阻塞掉，等待llm回复
                         await turn_done.wait()
 
                         if turn_response:
@@ -1000,6 +1004,7 @@ def agent(
                             if content and not meta.get("_streamed"):
                                 if renderer:
                                     await renderer.close()
+                                # 输出响应
                                 _print_agent_response(
                                     content, render_markdown=markdown, metadata=meta,
                                 )
@@ -1018,7 +1023,7 @@ def agent(
                 outbound_task.cancel()
                 await asyncio.gather(bus_task, outbound_task, return_exceptions=True)
                 await agent_loop.close_mcp()
-
+        # agent 入口
         asyncio.run(run_interactive())
 
 

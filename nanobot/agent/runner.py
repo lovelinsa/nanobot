@@ -92,6 +92,7 @@ class AgentRunner:
 
         for iteration in range(spec.max_iterations):
             try:
+                # 上下文治理 messages 过大时候存入本地磁盘并作截断处理
                 messages = self._apply_tool_result_budget(spec, messages)
                 messages_for_model = self._snip_history(spec, messages)
             except Exception as exc:
@@ -104,13 +105,14 @@ class AgentRunner:
                 messages_for_model = messages
             context = AgentHookContext(iteration=iteration, messages=messages)
             await hook.before_iteration(context)
+#           llm调用
             response = await self._request_model(spec, messages_for_model, hook, context)
             raw_usage = self._usage_dict(response.usage)
             context.response = response
             context.usage = dict(raw_usage)
             context.tool_calls = list(response.tool_calls)
             self._accumulate_usage(usage, raw_usage)
-
+            # 响应中有工具调用
             if response.has_tool_calls:
                 if hook.wants_streaming():
                     await hook.on_stream_end(context, resuming=True)
@@ -136,15 +138,17 @@ class AgentRunner:
                 )
 
                 await hook.before_execute_tools(context)
-
+                # 调用工具
                 results, new_events, fatal_error = await self._execute_tools(
                     spec,
                     response.tool_calls,
                     external_lookup_counts,
                 )
+#               # 工具返回信息
                 tool_events.extend(new_events)
                 context.tool_results = list(results)
                 context.tool_events = list(new_events)
+                # 执行工具调用有错误信息
                 if fatal_error is not None:
                     error = f"Error: {type(fatal_error).__name__}: {fatal_error}"
                     final_content = error
@@ -154,6 +158,7 @@ class AgentRunner:
                     context.error = error
                     context.stop_reason = stop_reason
                     await hook.after_iteration(context)
+                    # 跳出循环终止
                     break
                 completed_tool_results: list[dict[str, Any]] = []
                 for tool_call, result in zip(response.tool_calls, results):
@@ -183,7 +188,7 @@ class AgentRunner:
                 )
                 await hook.after_iteration(context)
                 continue
-
+            # 工具调用结束或者最后一次没有工具调用时
             clean = hook.finalize_content(context, response.content)
             if response.finish_reason != "error" and is_blank_text(clean):
                 logger.warning(
@@ -508,6 +513,8 @@ class AgentRunner:
                 str(message.get("name") or "tool"),
                 message.get("content"),
             )
+            # normalized 是处理过截取前面,不超过spec.max_tool_result_chars的字符
+            # 如果和原来的不一样，则说明截取处理了，使用截断内容取代原来内容
             if normalized != message.get("content"):
                 if updated is messages:
                     updated = [dict(m) for m in messages]
